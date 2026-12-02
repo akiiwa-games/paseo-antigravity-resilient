@@ -7,7 +7,6 @@ import {
   type AcpTransformer,
 } from "@getpaseo/plugin/server/acp";
 import {
-  PROVIDER_PROTOCOL_VERSION,
   requireProviderCapabilities,
   type ProviderCatalog,
   type ProviderConfigState,
@@ -42,6 +41,7 @@ import {
   type OwnedAcpChild,
   parseSemver,
   readAgyVersion,
+  readAgyVersionCached,
   resolveCommandFingerprint,
   resolveEffectiveLaunch,
   spawnAcpChildStream,
@@ -64,7 +64,6 @@ import {
   emptyRetryCounts,
   formatDiagnostic,
   isPermanentAuthError,
-  isQuotaExhaustedError,
   isStreamInterruption,
   MODEL_REJECTION_RETRY_DELAY_MS,
   parseModelRejection,
@@ -184,7 +183,7 @@ export function computeCatalogCacheKey(launch: ProviderLaunch, now = Date.now())
     state.generation += 1;
   }
   return createHash("sha256")
-    .update(JSON.stringify([identity, Math.floor(now / CATALOG_TTL_MS), state.generation]))
+    .update(JSON.stringify([identity, state.generation]))
     .digest("hex");
 }
 
@@ -2866,6 +2865,10 @@ export function createAntigravityResilientProvider(
     description:
       "Resilient Antigravity (agy acp) provider with automatic context compaction, bounded transient recovery, legacy session compatibility, and CLI quota reporting.",
     icon: "icon.svg",
+    // Paseo 0.18+: discover the catalog once (or when the agy binary changes, or on Refresh) and
+    // cache it on disk instead of re-spawning `agy acp` on the background refresh timer. Older
+    // hosts ignore the field.
+    ...({ catalogRefresh: "on_demand" } as Record<string, unknown>),
     command: defaultAgyCommand(),
     docsUrl: "https://paseo.sh/docs/supported-providers/antigravity#troubleshooting",
     installation: {
@@ -2890,61 +2893,30 @@ export function createAntigravityResilientProvider(
       const effectiveLaunch = resolveEffectiveLaunch(launch);
       const signIn = describeSignIn(effectiveLaunch.env);
 
-      // Check `--version` when `acp` is present and check fails or reports an older CLI,
-      // while still running the ACP initialize handshake to verify ACP + sign-in readiness.
+      // Paseo 0.18 upstream (#10992): status reads the local `agy --version` (memoized per binary)
+      // instead of starting an ACP process and a backend session on every availability probe.
+      // Sign-in and quota problems surface on the first real session instead.
+      let version: string | undefined;
       try {
-        const connection = await connectInternal(
-          {
-            launch: effectiveLaunch,
-            versions: [PROVIDER_PROTOCOL_VERSION],
-            capabilities: [],
-          },
-          { skipConnectRetry: false },
-        );
-        await connection.close();
-        return { available: true, diagnostic: signIn };
-      } catch (error) {
-        const raw = error instanceof Error ? error.message : String(error);
-        if (
-          (error instanceof ProviderActionError && error.code === "LAUNCH_RATE_LIMITED") ||
-          /refusing to launch it again/i.test(raw)
-        ) {
-          return {
-            available: false,
-            diagnostic: `${sanitizeDiagnosticText(raw)}\n${signIn}`,
-          };
-        }
-        if (/is unsupported\. Update agy/i.test(raw)) {
-          return {
-            available: false,
-            diagnostic: `${raw}\n${signIn}`,
-          };
-        }
-        // Also check `agy --version` in case ACP subcommand is missing or outdated (<1.5.15).
-        const version = await readAgyVersion(effectiveLaunch).catch(() => undefined);
-        if (version && parseSemver(version) && !isSupportedAgyVersion(version, minAgyVersion)) {
-          return {
-            available: false,
-            diagnostic: `${unsupportedVersionMessage(version)}\n${signIn}`,
-          };
-        }
-        if (isPermanentAuthError(raw)) {
-          return {
-            available: false,
-            diagnostic: `${formatDiagnostic(raw)}\n${signIn}`,
-          };
-        }
-        if (isQuotaExhaustedError(raw)) {
-          return {
-            available: false,
-            diagnostic: `${sanitizeDiagnosticText(raw)}\n${signIn}`,
-          };
-        }
+        version = await readAgyVersionCached(effectiveLaunch);
+      } catch {
+        version = undefined;
+      }
+      if (!version) {
         return {
           available: false,
-          diagnostic: `Antigravity ACP did not start. Install Antigravity ${minAgyVersion} or later. If you override the command, include the acp subcommand.\n${signIn}`,
+          diagnostic: `Antigravity CLI did not report its version. Install Antigravity ${minAgyVersion} or later.
+${signIn}`,
         };
       }
+      if (parseSemver(version) && !isSupportedAgyVersion(version, minAgyVersion)) {
+        return {
+          available: false,
+          diagnostic: `${unsupportedVersionMessage(version)}
+${signIn}`,
+        };
+      }
+      return { available: true, diagnostic: signIn };
     },
     connect(request) {
       return connectInternal(request);

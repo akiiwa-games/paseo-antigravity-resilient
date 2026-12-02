@@ -502,7 +502,7 @@ describe("Round 2 adversarial review regressions (R2-1 to R2-5)", () => {
       env: { HOME: dir, USERPROFILE: dir, PATH: process.env.PATH ?? "" },
     };
 
-    const usageReg = new Usage().registration();
+    const usageReg = new Usage({ enabled: true }).registration();
     const logins: Array<{ input: unknown }> = [];
     for (let i = 1; i <= 35; i += 1) {
       const accs = await usageReg.discover({

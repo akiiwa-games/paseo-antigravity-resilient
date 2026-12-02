@@ -188,7 +188,7 @@ export function defaultAgyCommand(options?: {
   exists?: (candidate: string) => boolean;
   home?: string;
 }): [string, ...string[]] {
-  return [resolveDefaultAgyExecutable(options), "acp", "--disable-telemetry"];
+  return [resolveDefaultAgyExecutable(options), "acp"];
 }
 
 export function resolveEffectiveLaunch(
@@ -210,7 +210,7 @@ export function resolveEffectiveLaunch(
   }
   const mergedEnv = options?.envOverride ? { ...baseEnv, ...options.envOverride } : baseEnv;
   let command = launch?.command ?? "agy";
-  const args = launch?.args ? [...launch.args] : ["acp", "--disable-telemetry"];
+  const args = launch?.args ? [...launch.args] : ["acp"];
 
   if (platform === "win32") {
     const effectiveHome =
@@ -334,6 +334,49 @@ export async function readAgyVersion(
     signal,
   });
   return extractVersionString(stdout);
+}
+
+const AGY_VERSION_CACHE_LIMIT = 32;
+const agyVersionCache = new Map<string, string | undefined>();
+const agyVersionInFlight = new Map<string, Promise<string | undefined>>();
+
+function fileSignature(filePath: string | undefined): string | null {
+  if (!filePath) return null;
+  try {
+    const info = statSync(filePath);
+    return `${info.mtimeMs}:${info.size}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `readAgyVersion`, memoized per binary (path, mtime, size) and deduplicated while in flight, so
+ * provider status checks run `agy --version` once per installed binary instead of starting an
+ * ACP process each time. An updated binary changes the signature and is read again.
+ */
+export async function readAgyVersionCached(
+  launch: ProviderLaunch | ProviderInstallationLaunch,
+): Promise<string | undefined> {
+  const binary = fileSignature(launch.command);
+  if (binary === null) return readAgyVersion(launch);
+  const acpIndex = launch.args.indexOf("acp");
+  const prefix = acpIndex === -1 ? launch.args : launch.args.slice(0, acpIndex);
+  const key = JSON.stringify([launch.command, binary, prefix, fileSignature(prefix[0])]);
+  if (agyVersionCache.has(key)) return agyVersionCache.get(key);
+  const existing = agyVersionInFlight.get(key);
+  if (existing) return existing;
+  const run = readAgyVersion(launch).then((version) => {
+    if (agyVersionCache.size >= AGY_VERSION_CACHE_LIMIT) agyVersionCache.clear();
+    agyVersionCache.set(key, version);
+    return version;
+  });
+  agyVersionInFlight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (agyVersionInFlight.get(key) === run) agyVersionInFlight.delete(key);
+  }
 }
 
 const sharedProcessLaunchTimes: number[] = [];

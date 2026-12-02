@@ -57,31 +57,18 @@ describe("provider identity and status", () => {
     );
     const provider = createAntigravityResilientProvider({ discoveryRetryDelayMs: 10 });
     assert.equal(provider.id, "antigravity-resilient");
-    assert.deepEqual(provider.command?.slice(1), ["acp", "--disable-telemetry"]);
+    assert.deepEqual(provider.command?.slice(1), ["acp"]);
     const status = await provider.status!({ launch });
     assert.equal(status.available, false);
     assert.match(status.diagnostic ?? "", /1\.5\.15/);
   });
 
-  it("rejects agy versions older than 1.5.15 during ACP initialize", async () => {
+  it("rejects agy versions older than 1.5.15 from agy --version without starting ACP", async () => {
     const { launch } = await launchStubAgent(
       tracker,
       `
-        const { createInterface } = require("node:readline");
-        createInterface({ input: process.stdin }).on("line", (line) => {
-          const { id, method } = JSON.parse(line);
-          if (method === "initialize") {
-            process.stdout.write(JSON.stringify({
-              jsonrpc: "2.0",
-              id,
-              result: {
-                protocolVersion: 1,
-                agentInfo: { name: "Antigravity ACP Server", version: "1.5.11" },
-                agentCapabilities: {}
-              }
-            }) + "\\n");
-          }
-        });
+        if (process.argv.slice(2)[0] === "--version") { console.log("Antigravity CLI 1.5.11"); process.exit(0); }
+        process.exit(3);
       `,
     );
     const provider = createAntigravityResilientProvider({ discoveryRetryDelayMs: 10 });
@@ -91,7 +78,13 @@ describe("provider identity and status", () => {
   });
 
   it("reports SSH sign-in diagnostics accurately", async () => {
-    const { launch } = await launchStubAgent(tracker, minimalAcpAgent);
+    const { launch } = await launchStubAgent(
+      tracker,
+      `
+        if (process.argv.slice(2)[0] === "--version") { console.log("Antigravity CLI 1.5.17"); process.exit(0); }
+        process.exit(3);
+      `,
+    );
     const provider = createAntigravityResilientProvider({ discoveryRetryDelayMs: 10 });
     assert.deepEqual(await provider.status!({ launch }), {
       available: true,
@@ -113,7 +106,7 @@ describe("provider identity and status", () => {
     assert.deepEqual(sshFailStatus, {
       available: false,
       diagnostic: [
-        "Antigravity ACP did not start. Install Antigravity 1.5.15 or later. If you override the command, include the acp subcommand.",
+        "Antigravity CLI did not report its version. Install Antigravity 1.5.15 or later.",
         "SSH session: yes (SSH_CONNECTION)",
         "Sign-in: can differ from agy outside SSH",
       ].join("\n"),
@@ -169,7 +162,7 @@ describe("provider identity and status", () => {
         },
         exists: (candidate) => candidate === winAgy,
       }),
-      [winAgy, "acp", "--disable-telemetry"],
+      [winAgy, "acp"],
     );
 
     // When agy is already on PATH, keep bare "agy" so per-provider PATH overrides win.

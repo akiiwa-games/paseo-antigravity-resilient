@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { PROVIDER_ID, Usage, USAGE_SOURCE_ID } from "../server/usage.ts";
+import { PROVIDER_ID, Usage, USAGE_OPT_IN_ENV, USAGE_SOURCE_ID } from "../server/usage.ts";
 import { TempDirTracker } from "./helpers.ts";
 
 const tracker = new TempDirTracker();
@@ -12,6 +12,41 @@ afterEach(async () => {
 });
 
 describe("Usage CLI quota source", () => {
+  it("discovers nothing unless usage is opted in, so agy never runs headless in the background", async () => {
+    const saved = process.env[USAGE_OPT_IN_ENV];
+    delete process.env[USAGE_OPT_IN_ENV];
+    try {
+      const launch = { command: process.execPath, args: ["agy.js", "acp"], env: { HOME: "h" } };
+      const source = new Usage().registration();
+      const session = {
+        kind: "session" as const,
+        provider: PROVIDER_ID,
+        env: { PASEO_AGENT_ID: "a1" },
+        launch,
+      };
+      assert.deepEqual(await source.discover(session as never), []);
+      assert.deepEqual(
+        await source.discover({
+          kind: "global",
+          launch: { ...launch, env: { ...launch.env, PASEO_ANTIGRAVITY_RESILIENT_GLOBAL_USAGE: "1" } },
+        } as never),
+        [],
+      );
+
+      const optedIn = await source.discover({
+        ...session,
+        launch: { ...launch, env: { ...launch.env, [USAGE_OPT_IN_ENV]: "1" } },
+      } as never);
+      assert.equal(optedIn.length, 1);
+
+      process.env[USAGE_OPT_IN_ENV] = "1";
+      assert.equal((await source.discover(session as never)).length, 1);
+    } finally {
+      if (saved === undefined) delete process.env[USAGE_OPT_IN_ENV];
+      else process.env[USAGE_OPT_IN_ENV] = saved;
+    }
+  });
+
   it("deduplicates global discovery by default while discovering antigravity-resilient sessions and mapping CLI quota buckets", async () => {
     const directory = await tracker.make("paseo-agy-usage-");
     const cli = path.join(directory, "cli.cjs");
@@ -34,7 +69,7 @@ describe("Usage CLI quota source", () => {
       "utf8",
     );
 
-    const usage = new Usage();
+    const usage = new Usage({ enabled: true });
     const launch = {
       command: process.execPath,
       args: [cli, "acp", "--disable-telemetry"],
@@ -153,7 +188,7 @@ describe("Usage CLI quota source", () => {
       "utf8",
     );
     const launch = { command: process.execPath, args: [cli, "acp"], env: { HOME: directory } };
-    const source = new Usage({ allowGlobalDiscovery: true }).registration();
+    const source = new Usage({ enabled: true, allowGlobalDiscovery: true }).registration();
     const [account] = await source.discover({ kind: "global", launch });
     const snapshot = await source.fetch(account!.input);
     if (snapshot.status !== "available") {
@@ -177,7 +212,7 @@ describe("Usage CLI quota source", () => {
       `console.log(JSON.stringify({ status: 'ERROR', error: 'Authentication required' }));`,
       "utf8",
     );
-    const source = new Usage({ allowGlobalDiscovery: true }).registration();
+    const source = new Usage({ enabled: true, allowGlobalDiscovery: true }).registration();
     const [errAccount] = await source.discover({
       kind: "global",
       launch: { command: process.execPath, args: [errCli, "acp"], env: { HOME: directory } },

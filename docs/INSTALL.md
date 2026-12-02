@@ -1,6 +1,6 @@
 # 安装与验证
 
-功能说明见 [README](../README.md)，上游基线与模块对照见 [UPSTREAM.md](UPSTREAM.md)。当前版本为 `0.3.1`。
+功能说明见 [README](../README.md)，上游基线与模块对照见 [UPSTREAM.md](UPSTREAM.md)。当前版本为 `0.3.2`。
 
 ## 安装条件
 
@@ -40,7 +40,7 @@ paseo plugin ls
 从已验收的 Git tag 安装：
 
 ```sh
-paseo plugin install github:akiiwa-games/paseo-antigravity-resilient --ref v0.3.1
+paseo plugin install github:akiiwa-games/paseo-antigravity-resilient --ref v0.3.2
 ```
 
 托管 Git 安装使用 `paseo plugin update antigravity-resilient-provider` 更新。`package.json` 标记为 `private: true`，支持本地 `npm pack` 验收，不发布到公共 npm registry。
@@ -86,6 +86,6 @@ node E:/PROJECTS/paseo-plugins/paseo-antigravity-resilient/scripts/verify-live.m
 
 - 会话历史由本机 `agy` 原生保存在 `~/.gemini/antigravity-cli/conversations/`（或 `ANTIGRAVITY_HOME`）。
 - 旧版 `stream-json` 分支遗留的 `~/.paseo/antigravity-resilient/conversations/` 数据原样保留不作修改或删除；重开旧会话时仅只读查询其中的 `session-keys/` 映射文件。
-- 额度查询仅执行本机 `agy -p /usage --output-format json`，插件自身不读取系统凭据库，也不直接请求外部 HTTP 配额接口。会话发现仅提取账号与可执行路径相关环境变量，使同账号所有会话共享单一缓存项与单次 CLI 调用；默认在 `scope.kind === "global"` 返回空列表以避免未打开会话时多跑一次查询（注：查看过 `antigravity-resilient` 会话后，Paseo 宿主 `UsageSourceRegistry.mergeKnown()` 仍会将该会话源并入全局列表；若已禁用内置插件，可通过 `PASEO_ANTIGRAVITY_RESILIENT_GLOBAL_USAGE=1` 开启初始全局发现）。
+- 额度查询默认关闭，设置 `PASEO_ANTIGRAVITY_RESILIENT_USAGE=1` 才会执行；开启后仅执行本机 `agy -p /usage --output-format json`，插件自身不读取系统凭据库，也不直接请求外部 HTTP 配额接口。会话发现仅提取账号与可执行路径相关环境变量，使同账号所有会话共享单一缓存项与单次 CLI 调用；默认在 `scope.kind === "global"` 返回空列表以避免未打开会话时多跑一次查询（注：查看过 `antigravity-resilient` 会话后，Paseo 宿主 `UsageSourceRegistry.mergeKnown()` 仍会将该会话源并入全局列表；若已禁用内置插件，可通过 `PASEO_ANTIGRAVITY_RESILIENT_GLOBAL_USAGE=1` 开启初始全局发现）。
 
 上游代码来自 [getpaseo/paseo](https://github.com/getpaseo/paseo)，采用 Apache-2.0，全文见 [LICENSE.paseo](../LICENSE.paseo)。许可证与第三方说明见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。

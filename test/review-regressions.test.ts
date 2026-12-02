@@ -597,7 +597,7 @@ describe("Adversarial review regressions (B1-B3, M1-M4, m1-m4)", () => {
       args: [cli, "acp", "--disable-telemetry"],
       env: { HOME: dir, USERPROFILE: dir },
     };
-    const resilientUsage = new Usage().registration();
+    const resilientUsage = new Usage({ enabled: true }).registration();
     const byAgent = new Map<string, Map<string, { source: typeof resilientUsage; logins: unknown[] }>>();
     const known = new Map<string, { source: typeof resilientUsage; logins: Array<{ input: unknown }> }>();
     const loginKey = (login: unknown) => JSON.stringify(login);
@@ -1038,33 +1038,28 @@ describe("Adversarial review regressions (B1-B3, M1-M4, m1-m4)", () => {
     assert.equal(effectiveFromLocalAppData.command, userProfileAgy);
   });
 
-  it("[m2] does not count non-session status/catalog probes toward LaunchRateGuard and reports real rate-limit errors in status()", async () => {
+  it("[m2] status() reads agy --version once per binary and never starts an ACP process", async () => {
+    const directory = await tracker.make();
+    const counter = path.join(directory, "calls.txt");
     const { launch } = await launchStubAgent(
       tracker,
       `
-        const { createInterface } = require("node:readline");
-        createInterface({ input: process.stdin }).on("line", (line) => {
-          const { id, method } = JSON.parse(line);
-          if (method === "initialize") {
-            process.stdout.write(JSON.stringify({
-              jsonrpc: "2.0",
-              id,
-              result: { protocolVersion: 1, agentInfo: { name: "agy", version: "1.5.17" }, agentCapabilities: {} }
-            }) + "\\n");
-          }
-        });
+        const { appendFileSync } = require("node:fs");
+        const args = process.argv.slice(2);
+        appendFileSync(${JSON.stringify(counter)}, (args[0] === "--version" ? "version" : "acp") + "\\n");
+        if (args[0] === "--version") { console.log("Antigravity CLI 1.5.17"); process.exit(0); }
+        process.exit(3);
       `,
     );
 
     const provider = createAntigravityResilientProvider({
       launchRateLimit: { windowMs: 60_000, perSession: 6, perProcess: 2 },
     });
-    const s1 = await provider.status!({ launch });
-    const s2 = await provider.status!({ launch });
-    const s3 = await provider.status!({ launch });
-    assert.equal(s1.available, true);
-    assert.equal(s2.available, true);
-    assert.equal(s3.available, true);
+    const results = await Promise.all([1, 2, 3].map(() => provider.status!({ launch })));
+    results.push(await provider.status!({ launch }));
+    for (const result of results) assert.equal(result.available, true);
+    const calls = (await readFile(counter, "utf8")).trim().split(/\r?\n/);
+    assert.deepEqual(calls, ["version"]);
   });
 
   it("[m3] avoids double history replay and catalog event leaks on session.open retry, and respects session.close during open", async () => {

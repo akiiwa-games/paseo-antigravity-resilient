@@ -106,7 +106,16 @@ export interface UsageOptions {
    * cache entry, and coalesced CLI invocation rather than busting cache per `PASEO_AGENT_ID`.
    */
   allowGlobalDiscovery?: boolean;
+  /**
+   * Each `agy -p /usage` refreshes the quota on Google's backend, and Paseo fetches usage sources
+   * on its own schedule (lists, polls, agent observations). Until the host supports manual-only
+   * usage sources, the source discovers nothing unless `PASEO_ANTIGRAVITY_RESILIENT_USAGE=1` is set
+   * in the daemon or agent environment, so the plugin never runs agy headless in the background.
+   */
+  enabled?: boolean;
 }
+
+export const USAGE_OPT_IN_ENV = "PASEO_ANTIGRAVITY_RESILIENT_USAGE";
 
 const SSH_SESSION_ENV_KEYS = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] as const;
 
@@ -375,6 +384,12 @@ export class Usage {
       input: inputSchema,
       provider: PROVIDER_ID,
       discover: async (scope) => {
+        const enabled =
+          this.options.enabled ??
+          (scope.launch?.env[USAGE_OPT_IN_ENV] === "1" ||
+            (scope.kind !== "global" && scope.env?.[USAGE_OPT_IN_ENV] === "1") ||
+            process.env[USAGE_OPT_IN_ENV] === "1");
+        if (!enabled) return [];
         if (scope.kind === "global") {
           const globalEnabled =
             this.options.allowGlobalDiscovery ??

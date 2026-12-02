@@ -1,6 +1,6 @@
 # Antigravity Resilient for Paseo
 
-Paseo 0.17+ 内置了基于 ACP（`agy acp`）的官方 Antigravity provider。本插件（`0.3.1`）直接基于 Paseo `v0.17.4` 官方 [`plugins/antigravity-provider`](https://github.com/getpaseo/paseo/tree/a583aec723d0bbd99ba1b3f42cf07b2ab7c3705c/plugins/antigravity-provider) 重新构建，完整继承官方 ACP 能力，并保留独立身份与生产环境韧性增强。
+Paseo 0.17+ 内置了基于 ACP（`agy acp`）的官方 Antigravity provider。本插件（`0.3.2`）直接基于 Paseo `v0.17.4` 官方 [`plugins/antigravity-provider`](https://github.com/getpaseo/paseo/tree/a583aec723d0bbd99ba1b3f42cf07b2ab7c3705c/plugins/antigravity-provider) 重新构建，完整继承官方 ACP 能力，并保留独立身份与生产环境韧性增强。
 
 插件注册为独立的 provider `antigravity-resilient`（插件 ID `antigravity-resilient-provider`），可与内置 `antigravity` 并存。对比基线与模块说明见 [docs/UPSTREAM.md](docs/UPSTREAM.md)，安装步骤见 [docs/INSTALL.md](docs/INSTALL.md)。
 
@@ -39,5 +39,5 @@ Paseo 0.17+ 内置了基于 ACP（`agy acp`）的官方 Antigravity provider。�
 
 ### 4. CLI 订阅额度与 Windows 支持
 
-- **纯 CLI 额度查询**：仅调用 `agy -p /usage --output-format json` 获取各模型组额度窗口与禁用状态，不再读取操作系统凭据库，也不直接请求远端配额接口。同账号会话共享归一化后的单个 `launch` 定位符与 5 分钟缓存（忽略 `PASEO_AGENT_ID` 等每会话变量，防止并发拉起多个 CLI 进程）；默认不在 `scope.kind === "global"` 注册全局源以避免未打开本插件会话时多跑一次查询（注：打开过 `antigravity-resilient` 会话后，Paseo 宿主的 `UsageSourceRegistry.mergeKnown()` 仍会将该会话源并入全局已知列表；若禁用了内置 `antigravity` 插件，可设 `PASEO_ANTIGRAVITY_RESILIENT_GLOBAL_USAGE=1` 开启初始全局发现）。
+- **纯 CLI 额度查询（默认关闭）**：每次 `agy -p /usage` 都会刷新 Google 后台额度，而 Paseo 会按自己的节奏（列表、轮询、agent 观察）刷新额度来源，所以 `0.3.2` 起额度来源默认不发现任何账号，需在 daemon 或 agent 环境设置 `PASEO_ANTIGRAVITY_RESILIENT_USAGE=1` 才开启（上游 #10953、#11585 的同一考虑；宿主支持 `refresh: "manual"` 后改为仅手动刷新）。开启后仅调用 `agy -p /usage --output-format json` 获取各模型组额度窗口与禁用状态，不再读取操作系统凭据库，也不直接请求远端配额接口。同账号会话共享归一化后的单个 `launch` 定位符与 5 分钟缓存（忽略 `PASEO_AGENT_ID` 等每会话变量，防止并发拉起多个 CLI 进程）；默认不在 `scope.kind === "global"` 注册全局源以避免未打开本插件会话时多跑一次查询（注：打开过 `antigravity-resilient` 会话后，Paseo 宿主的 `UsageSourceRegistry.mergeKnown()` 仍会将该会话源并入全局已知列表；若禁用了内置 `antigravity` 插件，可设 `PASEO_ANTIGRAVITY_RESILIENT_GLOBAL_USAGE=1` 开启初始全局发现）。
 - **Windows 开箱即用与取消兜底**：daemon `PATH` 不含 `agy` 时自动回退 `%LOCALAPPDATA%\agy\bin\agy.exe`，同时若用户在 `~/.paseo/config.json` 配置了自定义 `env.PATH` 或 `env.LOCALAPPDATA` 则优先使用用户配置；使用宿主 SDK 终止完整子进程树；取消回合或压缩时附带 5 秒兜底超时（自动校正系统休眠唤醒时钟跳变）；回合仅执行了前景工具而未输出收尾正文时推送提示通知。

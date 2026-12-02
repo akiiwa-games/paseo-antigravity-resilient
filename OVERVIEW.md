@@ -19,13 +19,15 @@ The plugin starts the `agy` CLI in ACP mode for each session and keeps everythin
 - **Clearer errors.** Generic transport errors are replaced with the agy exit code, signal, JSON-RPC error, and a redacted tail of its stderr.
 - **Startup hardening.** Launch failures caused by agy replacing its own binary during self-update are retried with backoff, and launches are rate limited per session and overall.
 - **Older sessions and model IDs.** Sessions saved by earlier stream-json versions of this plugin reopen through `session/load`. Model IDs with a thinking suffix, such as `gemini-4-hydrogen-medium`, are accepted as aliases for the base model plus that thinking level.
-- **Quota card.** Usage windows come only from running `agy -p /usage --output-format json`, cached for 5 minutes per account. The plugin does not read the system credential store or call quota endpoints itself.
+- **Quota card, off by default.** Each `agy -p /usage` refreshes your quota on Google's backend, so the plugin never runs it unless you set `PASEO_ANTIGRAVITY_RESILIENT_USAGE=1`. When enabled, usage windows come only from running `agy -p /usage --output-format json`, and Paseo refreshes the card on its own schedule (results are cached for 5 minutes per account). The plugin does not read the system credential store or call quota endpoints itself.
+- **Light availability checks.** Provider status reads `agy --version` once per installed binary instead of starting an ACP session, and on Paseo 0.18 or later the model catalog is discovered once, cached on disk, and refreshed only when the agy binary changes or you select Refresh.
 
 ## Settings
 
 - `DISABLE_COMPACT=1` in the daemon environment turns automatic compaction off.
 - `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` changes the idle compaction threshold (minimum 100,000).
-- `PASEO_ANTIGRAVITY_RESILIENT_GLOBAL_USAGE=1` shows the quota card globally before any session of this provider has been opened. Use it when the built-in `antigravity` plugin is disabled.
+- `PASEO_ANTIGRAVITY_RESILIENT_USAGE=1` turns the quota card on.
+- With the quota card on, `PASEO_ANTIGRAVITY_RESILIENT_GLOBAL_USAGE=1` also shows the quota card globally before any session of this provider has been opened. Use it when the built-in `antigravity` plugin is disabled.
 
 ## Data and permissions
 

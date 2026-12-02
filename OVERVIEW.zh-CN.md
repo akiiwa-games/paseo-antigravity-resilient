@@ -19,13 +19,15 @@
 - **更清楚的报错。** 通用的传输错误会替换成 agy 的退出码、信号、JSON-RPC 错误和脱敏后的 stderr 尾部。
 - **启动加固。** agy 自更新替换二进制导致的启动失败会退避重试，并按会话和全局限制启动频率。
 - **旧会话和旧模型 ID。** 本插件早期 stream-json 版本保存的会话可通过 `session/load` 重开。带思考档位后缀的模型 ID（如 `gemini-4-hydrogen-medium`）会被当作"基础模型 + 该档位"的别名。
-- **额度卡片。** 额度窗口只通过运行 `agy -p /usage --output-format json` 获取，每个账号缓存 5 分钟。插件不读取系统凭据库，也不自己请求额度接口。
+- **额度卡片，默认关闭。** 每次 `agy -p /usage` 都会刷新 Google 后台的额度，所以除非设置 `PASEO_ANTIGRAVITY_RESILIENT_USAGE=1`，插件不会运行它。开启后，额度窗口只通过运行 `agy -p /usage --output-format json` 获取，由 Paseo 按自己的节奏刷新卡片（每个账号缓存 5 分钟）。插件不读取系统凭据库，也不自己请求额度接口。
+- **轻量的可用性检查。** provider 状态检查只读取 `agy --version`，每个已安装的二进制只读一次，不再启动 ACP 会话；在 Paseo 0.18 及以上，模型目录只探测一次并缓存在磁盘上，只有 agy 二进制更新或点"刷新"时才重新探测。
 
 ## 设置
 
 - 在 daemon 环境里设置 `DISABLE_COMPACT=1` 可关闭自动压缩。
 - `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` 修改空闲压缩阈值（最低 100,000）。
-- `PASEO_ANTIGRAVITY_RESILIENT_GLOBAL_USAGE=1` 让额度卡片在还没打开过本 provider 的会话时就全局显示，适合禁用了内置 `antigravity` 插件的情况。
+- `PASEO_ANTIGRAVITY_RESILIENT_USAGE=1` 开启额度卡片。
+- 开启额度卡片后，`PASEO_ANTIGRAVITY_RESILIENT_GLOBAL_USAGE=1` 还能让额度卡片在还没打开过本 provider 的会话时就全局显示，适合禁用了内置 `antigravity` 插件的情况。
 
 ## 数据与权限
 
