@@ -727,16 +727,19 @@ export async function spawnAcpChildStream(input: {
   const processLine = (rawLine: string): boolean => {
     const trimmed = rawLine.trim();
     if (!trimmed) return true;
-    if (isSignInStdoutPrompt(trimmed)) {
+    // Only a plain-text stdout line can be agy's sign-in prompt. JSON-RPC frames carry
+    // conversation text (replayed history, tool output) that may quote such a prompt.
+    const signInPrompt = () => {
       protocolFailure = "Antigravity authentication required. Run `agy` and sign in, then retry.";
       return false;
-    }
+    };
     let parsed: unknown;
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      // Ignore stray non-JSON banner lines unless they indicate auth failure;
-      // record sanitized line in stderr context in case ACP never initializes.
+      if (isSignInStdoutPrompt(trimmed)) return signInPrompt();
+      // Ignore stray non-JSON banner lines; record sanitized line in stderr
+      // context in case ACP never initializes.
       pushStderr(trimmed);
       return true;
     }

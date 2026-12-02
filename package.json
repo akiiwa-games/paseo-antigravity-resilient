@@ -1,7 +1,7 @@
 {
   "name": "antigravity-resilient-provider",
   "private": true,
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Paseo Antigravity ACP provider with automatic context compaction, bounded transient recovery, and CLI usage quota reporting.",
   "license": "Apache-2.0",
   "type": "module",

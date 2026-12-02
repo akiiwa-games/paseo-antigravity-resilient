@@ -1045,4 +1045,86 @@ describe("official v0.17.4 ACP provider parity and legacy compatibility", () => 
       await connection.close();
     }
   });
+
+  it("does not treat conversation text that quotes a sign-in prompt as an authentication failure", async () => {
+    const { directory, launch } = await launchStubAgent(
+      tracker,
+      `
+        const { createInterface } = require("node:readline");
+        const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+        createInterface({ input: process.stdin }).on("line", (line) => {
+          const { id, method, params } = JSON.parse(line);
+          const update = (u) => send({ method: "session/update", params: { sessionId: params.sessionId ?? "agy-session", update: u } });
+          if (method === "initialize") send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
+          if (method === "session/new") {
+            send({ id, result: { sessionId: "agy-session", modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] } } });
+            update({ sessionUpdate: "available_commands_update", availableCommands: [] });
+          }
+          if (method === "session/prompt") {
+            update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "agy printed: Please sign in. Open the following link to authenticate" } });
+            send({ id, result: { stopReason: "end_turn" } });
+          }
+          if (method === "session/close") send({ id, result: {} });
+        });
+      `,
+    );
+
+    const connection = await createAntigravityResilientProvider().connect({
+      launch,
+      versions: [1],
+      capabilities: ["prompt.message"],
+    });
+    const events: ProviderEvent[] = [];
+    connection.onEvent((event) => events.push(event));
+    try {
+      await connection.send({
+        type: "session.open",
+        requestId: "open",
+        sessionId: "test",
+        history: "skip",
+        config: { cwd: directory, env: {}, mcpServers: {}, settings: {}, persist: false },
+      });
+      await waitFor(() => events.find((e) => e.type === "session.ready"), { label: "ready" });
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "test",
+        prompt: {
+          clientMessageId: "quoted",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "what did agy say?" }] },
+        },
+      });
+      const end = await waitFor(
+        () =>
+          events.find(
+            (e) =>
+              e.type === "session.turn" &&
+              e.turnId === "acp:quoted" &&
+              (e.state === "completed" || e.state === "failed"),
+          ),
+        { label: "quoted turn end" },
+      );
+      assert.equal((end as { state: string }).state, "completed");
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("still fails fast when agy prints a plain-text sign-in prompt on stdout", async () => {
+    const { launch } = await launchStubAgent(
+      tracker,
+      `
+        console.log("Please sign in to continue.");
+        setInterval(() => {}, 1000);
+      `,
+    );
+    await assert.rejects(
+      createAntigravityResilientProvider().connect({
+        launch,
+        versions: [1],
+        capabilities: ["prompt.message"],
+      }),
+      /authentication required/,
+    );
+  });
 });
