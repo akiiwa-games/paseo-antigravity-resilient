@@ -2190,7 +2190,7 @@ export function createAntigravityResilientProvider(
       };
       sessions.set(input.sessionId, session);
 
-      const runOpenOnce = async (): Promise<void> => {
+      const runOpenOnce = async (config: ProviderSessionConfig = input.config): Promise<void> => {
         if (session.closedByHost || connectionClosed || openAbort.signal.aborted) {
           throw new Error("Antigravity session open aborted");
         }
@@ -2216,6 +2216,7 @@ export function createAntigravityResilientProvider(
           () =>
             inner.send({
               ...input,
+              config,
               requestId: internalReqId,
             }),
         );
@@ -2227,6 +2228,8 @@ export function createAntigravityResilientProvider(
         }
       };
 
+      let modelFallbackNotice: Extract<ProviderEvent, { type: "session.notice" }>["notice"] | null =
+        null;
       const openFlow = (async () => {
         try {
           if (priorClosingPromise) {
@@ -2293,11 +2296,52 @@ export function createAntigravityResilientProvider(
               invalidateModel(rejection.model);
               const available = freshCatalog?.models.map((m) => m.id) ?? rejection.available;
               const invalidErr = buildInvalidModelError(rejection.model, available, rawMsg);
-              throw new ProviderActionError(
-                "INVALID_MODEL",
-                invalidErr.message,
-                invalidErr.diagnostic,
-              );
+              // A saved model that is gone (account switch, withdrawn model) must not make the
+              // agent unloadable: reopen once on the catalog default, or on agy's own default
+              // when the catalog cannot be read. The saved thinking option belongs to the old
+              // model, so it is dropped too. The fresh catalog is the authority here: a legacy
+              // `<model>-<effort>` rejection also marks its base model rejected, which must not
+              // rule out a default the live catalog still lists.
+              const fallbackModel =
+                freshCatalog?.defaultModel &&
+                freshCatalog.defaultModel !== rejection.model &&
+                catalogOffersModel(freshCatalog, freshCatalog.defaultModel)
+                  ? freshCatalog.defaultModel
+                  : undefined;
+              const { model: _rejectedModel, thinkingOption: _oldThinking, ...rest } = input.config;
+              const fallbackConfig: ProviderSessionConfig = {
+                ...rest,
+                ...(fallbackModel !== undefined ? { model: fallbackModel } : {}),
+              };
+              session.currentConfig = fallbackConfig;
+              try {
+                await runOpenOnce(fallbackConfig);
+              } catch (fallbackErr) {
+                if (session.closedByHost || connectionClosed) throw fallbackErr;
+                const fallbackMsg =
+                  isRecord(fallbackErr) && typeof fallbackErr.message === "string"
+                    ? fallbackErr.message
+                    : String(fallbackErr);
+                const fallbackDetail =
+                  session.currentChild?.describeFailure(fallbackMsg) ??
+                  formatDiagnostic(fallbackMsg);
+                await session.currentChild?.close({ force: true }).catch(() => undefined);
+                throw new ProviderActionError(
+                  "INVALID_MODEL",
+                  invalidErr.message,
+                  `${invalidErr.diagnostic}
+Opening on ${fallbackModel ?? "the default model"} also failed: ${fallbackDetail}`,
+                );
+              }
+              modelFallbackNotice = {
+                id: `${input.requestId}:model-fallback`,
+                severity: "warning",
+                title: "Saved model is no longer available",
+                description:
+                  `Antigravity no longer offers ${rejection.model}, so this session opened on ` +
+                  `${fallbackModel ?? "Antigravity's default model"}. Pick another model if needed.` +
+                  (available.length > 0 ? ` Available models: ${available.join(", ")}.` : ""),
+              };
             }
           }
 
@@ -2327,6 +2371,13 @@ export function createAntigravityResilientProvider(
             requestId: input.requestId,
             sessionId: input.sessionId,
           });
+          if (modelFallbackNotice) {
+            emitToHost({
+              type: "session.notice",
+              sessionId: input.sessionId,
+              notice: modelFallbackNotice,
+            });
+          }
         } catch (error) {
           session.postLoadUsageWaiter?.settle();
           await session.currentChild?.close({ force: true }).catch(() => undefined);

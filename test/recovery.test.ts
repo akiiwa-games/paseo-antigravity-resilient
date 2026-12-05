@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, it } from "node:test";
@@ -378,7 +379,7 @@ describe("ACP mid-turn bounded recovery, tool non-duplication, and real diagnost
     }
   });
 
-  it("handles stale startup model rejection by re-probing catalog once (db19236) and invalidates withdrawn models", async () => {
+  it("handles stale startup model rejection by re-probing catalog once (db19236) and opens withdrawn models on the default", async () => {
     const directory = await tracker.make();
     const stateFile = path.join(directory, "model-state.json");
     const { launch } = await launchStubAgent(
@@ -399,6 +400,10 @@ describe("ACP mid-turn bounded recovery, tool non-duplication, and real diagnost
             const st = readState();
             st.sessionOpens += 1;
             writeState(st);
+            if (st.failNewFrom !== undefined && st.sessionOpens >= st.failNewFrom) {
+              send({ id, error: { code: -32603, message: "agent crashed during startup" } });
+              return;
+            }
             // First session open omits gemini-4-argon (stale startup list); subsequent opens & catalog include it!
             const models = st.sessionOpens === 1
               ? [{ value: "gemini-3.8-flash", name: "Flash" }]
@@ -414,7 +419,9 @@ describe("ACP mid-turn bounded recovery, tool non-duplication, and real diagnost
           } else if (method === "session/set_config_option") {
             const st = readState();
             if (params.configId === "model") {
-              if (params.value === "withdrawn-model-x" || (params.value === "gemini-4-argon" && st.sessionOpens === 1)) {
+              st.modelSets = [...(st.modelSets ?? []), params.value];
+              writeState(st);
+              if (params.value === "withdrawn-model-x" || params.value === "withdrawn-model-z" || (params.value === "gemini-3.8-flash" && st.rejectDefault) || (params.value === "gemini-4-argon" && st.sessionOpens === 1)) {
                 send({ id, error: { code: -32602, message: "Unknown model ID: " + params.value } });
                 return;
               }
@@ -464,11 +471,98 @@ describe("ACP mid-turn bounded recovery, tool non-duplication, and real diagnost
         { label: "s-argon ready after 1x relaunch" },
       );
 
-      // 2. Genuinely withdrawn model: re-probes catalog, sees it's absent, fails with INVALID_MODEL and bumps cache key!
+      // 2. Genuinely withdrawn model (e.g. saved before an account switch): re-probes the catalog,
+      // sees it's absent, invalidates it and still opens the session on the catalog default.
       await connection.send({
         type: "session.open",
         requestId: "open-withdrawn",
         sessionId: "s-withdrawn",
+        history: "skip",
+        config: {
+          cwd: directory,
+          model: "withdrawn-model-x",
+          thinkingOption: "high",
+          env: {},
+          mcpServers: {},
+          settings: {},
+          persist: true,
+        },
+      });
+      await waitFor(
+        () => events.find((e) => e.type === "session.ready" && e.sessionId === "s-withdrawn"),
+        { label: "s-withdrawn ready on the default model" },
+      );
+      assert.equal(
+        events.some((e) => e.type === "request.failed" && e.requestId === "open-withdrawn"),
+        false,
+      );
+      const notice = await waitFor(
+        () =>
+          events.find(
+            (e): e is Extract<ProviderEvent, { type: "session.notice" }> =>
+              e.type === "session.notice" && e.sessionId === "s-withdrawn",
+          ),
+        { label: "model fallback notice" },
+      );
+      assert.ok(
+        events.indexOf(notice) >
+          events.findIndex((e) => e.type === "session.ready" && e.sessionId === "s-withdrawn"),
+        "fallback notice follows session.ready",
+      );
+      assert.match(notice.notice.description ?? "", /no longer offers withdrawn-model-x/);
+      assert.match(notice.notice.description ?? "", /opened on gemini-3\.8-flash/);
+      const afterFallback = JSON.parse(readFileSync(stateFile, "utf8")) as {
+        modelSets: string[];
+      };
+      assert.equal(afterFallback.modelSets.at(-1), "gemini-3.8-flash");
+      const keyAfter = await provider.getCatalogCacheKey!({ scope: "global", launch });
+      assert.notEqual(keyAfter, keyBefore);
+
+      // 3. When the catalog cannot be read (here its probe trips over the refused default), the
+      // session opens with no model override so agy picks its own default.
+      writeFileSync(stateFile, JSON.stringify({ ...afterFallback, rejectDefault: true }));
+      await connection.send({
+        type: "session.open",
+        requestId: "open-withdrawn-z",
+        sessionId: "s-withdrawn-z",
+        history: "skip",
+        config: {
+          cwd: directory,
+          model: "withdrawn-model-z",
+          env: {},
+          mcpServers: {},
+          settings: {},
+          persist: true,
+        },
+      });
+      await waitFor(
+        () => events.find((e) => e.type === "session.ready" && e.sessionId === "s-withdrawn-z"),
+        { label: "s-withdrawn-z ready without a model override" },
+      );
+      const noticeZ = events.find(
+        (e): e is Extract<ProviderEvent, { type: "session.notice" }> =>
+          e.type === "session.notice" && e.sessionId === "s-withdrawn-z",
+      );
+      assert.match(noticeZ?.notice.description ?? "", /opened on Antigravity's default model/);
+      const afterZ = JSON.parse(readFileSync(stateFile, "utf8")) as {
+        modelSets: string[];
+        sessionOpens: number;
+      };
+      // The saved model was tried once; the fallback open sent no model override.
+      const setsZ = afterZ.modelSets.slice(afterFallback.modelSets.length);
+      assert.equal(setsZ[0], "withdrawn-model-z");
+      assert.equal(setsZ.filter((m) => m === "withdrawn-model-z").length, 1);
+
+      // 4. When the fallback open fails as well, the open fails with INVALID_MODEL.
+      // Opens from here: the saved-model open, the catalog probe, then the fallback open.
+      writeFileSync(
+        stateFile,
+        JSON.stringify({ ...afterZ, rejectDefault: false, failNewFrom: afterZ.sessionOpens + 3 }),
+      );
+      await connection.send({
+        type: "session.open",
+        requestId: "open-withdrawn-y",
+        sessionId: "s-withdrawn-y",
         history: "skip",
         config: {
           cwd: directory,
@@ -483,17 +577,16 @@ describe("ACP mid-turn bounded recovery, tool non-duplication, and real diagnost
         () =>
           events.find(
             (e): e is Extract<ProviderEvent, { type: "request.failed" }> =>
-              e.type === "request.failed" && e.requestId === "open-withdrawn",
+              e.type === "request.failed" && e.requestId === "open-withdrawn-y",
           ),
-        { label: "open-withdrawn failed" },
+        { label: "open-withdrawn-y failed", timeoutMs: 15_000 },
       );
       assert.equal(failedOpen.error.code, "INVALID_MODEL");
       assert.match(
         failedOpen.error.message,
         /Antigravity does not offer model withdrawn-model-x right now/,
       );
-      const keyAfter = await provider.getCatalogCacheKey!({ scope: "global", launch });
-      assert.notEqual(keyAfter, keyBefore);
+      assert.match(failedOpen.error.diagnostic ?? "", /also failed: .*agent crashed during startup/s);
     } finally {
       await connection.close();
     }
