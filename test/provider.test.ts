@@ -179,7 +179,22 @@ describe("provider identity and status", () => {
       [winAgy, "acp"],
     );
 
-    // When agy is already on PATH, keep bare "agy" so per-provider PATH overrides win.
+    // Avoid host-wide PATH enumeration when PATH already selects the standard binary.
+    const localBin = path.dirname(winAgy);
+    const [registered] = defaultAgyCommand({
+      platform: "win32",
+      env: { PATH: localBin, LOCALAPPDATA: path.dirname(path.dirname(localBin)) },
+      exists: (candidate) => candidate === winAgy,
+    });
+    assert.equal(registered, winAgy);
+    const custom = path.join("D:", "tools", "agy.exe");
+    const overridden = resolveEffectiveLaunch(
+      { command: registered, args: ["acp"], env: { PATH: path.dirname(custom) } },
+      { platform: "win32", exists: (candidate) => candidate === custom },
+    );
+    assert.equal(overridden.command, custom);
+
+    // When a different agy is already on PATH, keep bare "agy" so per-provider PATH overrides win.
     const onPath = resolveDefaultAgyExecutable({
       platform: "win32",
       env: {

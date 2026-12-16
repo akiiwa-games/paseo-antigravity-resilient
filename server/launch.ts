@@ -152,10 +152,10 @@ export function findWindowsLocalAppDataAgy(
 
 /**
  * Resolves the default executable advertised in `provider.command`.
- * When `agy` is already on PATH, keep `"agy"` so per-provider `env.PATH`
- * overrides continue to win. On Windows daemons whose service PATH omits
- * `%LOCALAPPDATA%\agy\bin`, fall back to the installed `agy.exe` path so the
- * daemon's pre-connect executable check succeeds without editing config.json.
+ * On Windows, advertise the standard install by absolute path when PATH
+ * selects it or has no agy. Paseo otherwise enumerates every PATH candidate
+ * before calling getCatalogCacheKey. Keep other PATH installations dynamic.
+ * resolveEffectiveLaunch still applies per-provider environment overrides.
  */
 export function resolveDefaultAgyExecutable(options?: {
   env?: Readonly<Record<string, string | undefined>>;
@@ -166,15 +166,14 @@ export function resolveDefaultAgyExecutable(options?: {
   const env = options?.env ?? process.env;
   const platform = options?.platform ?? process.platform;
   const exists = options?.exists ?? existsSync;
-  if (isCommandOnPath("agy", env, platform, exists)) {
-    return "agy";
-  }
   if (platform === "win32") {
     const home =
       options?.home ??
       (options?.env ? (env.USERPROFILE ?? env.HOME) : homedir());
     const fallback = findWindowsLocalAppDataAgy(env, exists, home);
-    if (fallback) {
+    if (fallback && path.win32.isAbsolute(fallback)) {
+      const selected = resolveCommandOnPath("agy", env, platform, exists);
+      if (selected && normalizeWinPath(selected) !== normalizeWinPath(fallback)) return "agy";
       registeredWindowsFallbacks.add(normalizeWinPath(fallback));
       return fallback;
     }
