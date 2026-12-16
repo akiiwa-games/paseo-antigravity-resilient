@@ -39,6 +39,20 @@ Commits touching `plugins/antigravity-provider` since `a583aec7`:
 | `#11535` omit relayed subagent tool calls (`includeToolCall`) | unreleased | Waits for the SDK `AcpOptions.includeToolCall` release. |
 | `#11585` manual-only usage refresh (`refresh: "manual"`) | unreleased | Waits for the SDK field; then restore the usage source as manual and drop the opt-in variable. |
 
+## Catalog and installation checks (2026-12-16)
+
+Compared the bundled Paseo 0.21.5 Antigravity provider with
+`getpaseo/paseo@863401de4767b849767d1d8146b12f0a7b2548eb`. Ported its mode
+metadata and catalog fingerprint, successful version reuse across installation
+and availability checks, and retry on empty version output. The resilient
+provider retains its rejection generation and binary identity in the key.
+The host resolves the executable before invoking the key callback. A timeout
+resolving that key can therefore occur before ACP model discovery begins.
+
+On agy 1.5.32, ACP advertises Orchestrator (Neon), (Carbon) and (Argon)
+as model choices. Selecting Carbon returned only the model and mode controls.
+The interactive CLI's planner and executor controls were absent in that reply.
+
 ## Architecture and adaptation summary for `0.3.0`
 
 Starting in `0.3.0`, the legacy `stream-json` driver, native `transcript_full.jsonl` tailer, custom replay store, prompt-file image writer, and OS keyring / `cloudcode-pa` HTTP quota fetcher were removed in favor of wrapping Paseo's `runAcpProvider` (`agy acp --disable-telemetry`).

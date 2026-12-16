@@ -113,6 +113,20 @@ describe("provider identity and status", () => {
     });
   });
 
+  it("retries empty version output and reuses a successful installation probe", async () => {
+    const { launch, capturePath } = await launchStubAgent(tracker, `
+      const fs = require("node:fs");
+      if (fs.existsSync(process.env.CAPTURE)) console.log("1.5.32");
+      fs.appendFileSync(process.env.CAPTURE, "x");
+    `);
+    const provider = createAntigravityResilientProvider();
+    assert.equal((await provider.status!({ launch })).available, false);
+    assert.equal((await provider.status!({ launch })).available, true);
+    const signal = new AbortController().signal;
+    await provider.installation!.inspect!({ launch: { ...launch, resolved: true }, signal });
+    assert.equal(await readFile(capturePath, "utf8"), "xx");
+  });
+
   it("inspects installation version and reports not_installed when unresolved", async () => {
     const signal = new AbortController().signal;
     const { launch } = await launchStubAgent(
@@ -721,6 +735,7 @@ describe("official v0.17.4 ACP provider parity and legacy compatibility", () => 
         { label: "catalog" },
       );
 
+      assert.equal(Reflect.get(catalogEvent.catalog.modes.find(m => m.id === "plan")!, "permissionTier"), "safe");
       const byModel = Object.fromEntries(
         catalogEvent.catalog.models.map((m) => [
           m.id,

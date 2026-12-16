@@ -337,7 +337,7 @@ export async function readAgyVersion(
 }
 
 const AGY_VERSION_CACHE_LIMIT = 32;
-const agyVersionCache = new Map<string, string | undefined>();
+const agyVersionCache = new Map<string, string>();
 const agyVersionInFlight = new Map<string, Promise<string | undefined>>();
 
 function fileSignature(filePath: string | undefined): string | null {
@@ -357,20 +357,24 @@ function fileSignature(filePath: string | undefined): string | null {
  */
 export async function readAgyVersionCached(
   launch: ProviderLaunch | ProviderInstallationLaunch,
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
   const binary = fileSignature(launch.command);
-  if (binary === null) return readAgyVersion(launch);
+  if (binary === null) return readAgyVersion(launch, signal);
   const acpIndex = launch.args.indexOf("acp");
   const prefix = acpIndex === -1 ? launch.args : launch.args.slice(0, acpIndex);
   const key = JSON.stringify([launch.command, binary, prefix, fileSignature(prefix[0])]);
   if (agyVersionCache.has(key)) return agyVersionCache.get(key);
+  // An aborted installation check must not cancel an unrelated status request.
   const existing = agyVersionInFlight.get(key);
   if (existing) return existing;
-  const run = readAgyVersion(launch).then((version) => {
+  const run = readAgyVersion(launch, signal).then((version) => {
+    if (version === undefined) return undefined;
     if (agyVersionCache.size >= AGY_VERSION_CACHE_LIMIT) agyVersionCache.clear();
     agyVersionCache.set(key, version);
     return version;
   });
+  if (signal) return run;
   agyVersionInFlight.set(key, run);
   try {
     return await run;

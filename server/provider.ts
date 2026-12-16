@@ -16,6 +16,7 @@ import {
   type ProviderEvent,
   type ProviderInput,
   type ProviderLaunch,
+  type ProviderMode,
   type ProviderModel,
   type ProviderPersistence,
   type ProviderPrompt,
@@ -40,7 +41,6 @@ import {
   MIN_AGY_VERSION,
   type OwnedAcpChild,
   parseSemver,
-  readAgyVersion,
   readAgyVersionCached,
   resolveCommandFingerprint,
   resolveEffectiveLaunch,
@@ -140,6 +140,42 @@ interface CatalogCacheState {
 
 const catalogStates = new Map<string, CatalogCacheState>();
 
+type NativeModeMetadata = { permissionTier: string; icon: "Shield" | "ShieldEllipsis" | "ShieldPlus" | "ShieldAlert"; isUnattended?: boolean };
+
+// ACP modes carry no permission tier, and constrained agents cannot launch an unclassified mode.
+// As of agy 1.5.25, plan only adds planning instructions: it asks before edits and commands like
+// default does and runs them once approved, so it is "safe" rather than the read-only "planning".
+// auto is "dangerous" because it writes files outside the workspace without asking, while staying
+// attended (isUnattended: false) with neutral display color so warning color remains reserved for
+// unattended full-access.
+const nativeModeMetadata = new Map<string, NativeModeMetadata>([
+  ["default", { permissionTier: "safe", icon: "Shield" }],
+  ["plan", { permissionTier: "safe", icon: "ShieldEllipsis" }],
+  ["accept-edits", { permissionTier: "moderate", icon: "ShieldPlus" }],
+  ["auto", { permissionTier: "dangerous", isUnattended: false, icon: "ShieldAlert" }],
+]);
+
+const fullAccessMode = {
+  id: "full-access",
+  label: "Full access",
+  description: "Approve tool requests without asking.",
+  icon: "ShieldOff",
+  colorTier: "dangerous",
+  permissionTier: "dangerous",
+} as const;
+
+const modeMetadataFingerprint = createHash("sha256")
+  .update(JSON.stringify([[...nativeModeMetadata.entries()], fullAccessMode]))
+  .digest("hex")
+  .slice(0, 12);
+
+function decorateModes(modes: readonly ProviderMode[]): ProviderMode[] {
+  return modes.map((mode) => {
+    const metadata = nativeModeMetadata.get(mode.id);
+    return metadata ? { ...mode, ...metadata } : mode;
+  });
+}
+
 function launchIdentity(launch: ProviderLaunch): string {
   const fingerprint = resolveCommandFingerprint(launch.command, launch.env);
   return createHash("sha256")
@@ -155,8 +191,7 @@ function launchIdentity(launch: ProviderLaunch): string {
     .digest("hex");
 }
 
-function getCatalogState(launch: ProviderLaunch): CatalogCacheState {
-  const key = launchIdentity(launch);
+function getCatalogState(launch: ProviderLaunch, key = launchIdentity(launch)): CatalogCacheState {
   let state = catalogStates.get(key);
   if (!state) {
     state = {
@@ -177,13 +212,13 @@ export function catalogRetryDelayMs(failures: number): number {
 
 export function computeCatalogCacheKey(launch: ProviderLaunch, now = Date.now()): string {
   const identity = launchIdentity(launch);
-  const state = getCatalogState(launch);
+  const state = getCatalogState(launch, identity);
   if (state.retryAt !== null && now >= state.retryAt) {
     state.retryAt = null;
     state.generation += 1;
   }
   return createHash("sha256")
-    .update(JSON.stringify([identity, state.generation]))
+    .update(JSON.stringify([modeMetadataFingerprint, identity, state.generation]))
     .digest("hex");
 }
 
@@ -423,13 +458,7 @@ export function createAntigravityResilientProvider(
       },
     },
     autoAcceptMode: {
-      mode: {
-        id: "full-access",
-        label: "Full access",
-        description: "Approve tool requests without asking.",
-        icon: "ShieldOff",
-        colorTier: "dangerous",
-      },
+      mode: fullAccessMode,
       nativeMode: "default",
       default: true,
     },
@@ -478,6 +507,7 @@ export function createAntigravityResilientProvider(
             : state.models;
         return {
           ...state,
+          modes: decorateModes(state.modes),
           models: withLegacyModelAliases(filtered),
         };
       },
@@ -914,7 +944,8 @@ export function createAntigravityResilientProvider(
         if (event.type !== "catalog") {
           throw new Error("Invalid catalog event from ACP provider");
         }
-        return event.catalog;
+        // Older ACP adapters strip unknown mode metadata at the inner event boundary.
+        return { ...event.catalog, modes: decorateModes(event.catalog.modes) };
       } catch (err) {
         const childRef = catalogChild ?? lastUtilityChild;
         const message =
@@ -2926,7 +2957,7 @@ Opening on ${fallbackModel ?? "the default model"} also failed: ${fallbackDetail
       installUrl: "https://antigravity.google/docs/getting-started?tab=cli",
       async inspect({ launch, signal }) {
         if (!launch?.resolved) return { status: "not_installed" };
-        const version = await readAgyVersion(launch, signal).catch(() => undefined);
+        const version = await readAgyVersionCached(launch, signal).catch(() => undefined);
         return version ? { status: "installed", version } : { status: "installed" };
       },
     },
